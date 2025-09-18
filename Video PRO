@@ -1,0 +1,658 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>VideoPro Valuator</title>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* Stili per la barra di scorrimento personalizzata */
+    .custom-scrollbar::-webkit-scrollbar {
+      width: 6px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-track {
+      background: #1f2937;
+      border-radius: 10px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+      background: #4b5563;
+      border-radius: 10px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+      background: #6b7280;
+    }
+  </style>
+</head>
+<body class="bg-gray-950 font-sans text-gray-200">
+
+  <div id="root" class="flex items-center justify-center min-h-screen p-4"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo } = React;
+    const { createRoot } = ReactDOM;
+
+    const App = () => {
+      const [page, setPage] = useState('welcome');
+      const [pageHistory, setPageHistory] = useState([]);
+      const [goal, setGoal] = useState('');
+      const [deadline, setDeadline] = useState('');
+      const [minHourlyRate, setMinHourlyRate] = useState(25);
+      const [jobs, setJobs] = useState([]);
+      const [newJob, setNewJob] = useState({
+        name: '',
+        budget: '',
+        workHours: '',
+        travelHours: '',
+        postHours: '',
+        costs: ''
+      });
+      const [result, setResult] = useState(null);
+      const [isDataLoaded, setIsDataLoaded] = useState(false);
+      const [showTooltip, setShowTooltip] = useState(false);
+      const [tooltipMessage, setTooltipMessage] = useState('');
+
+      const navigateTo = (newPage) => {
+        setPageHistory(prevHistory => [...prevHistory, page]);
+        setPage(newPage);
+      };
+
+      const handleBack = () => {
+        if (pageHistory.length > 0) {
+          const newHistory = [...pageHistory];
+          const lastPage = newHistory.pop();
+          setPageHistory(newHistory);
+          setPage(lastPage);
+        }
+      };
+
+      // Carica i dati da localStorage all'avvio
+      useEffect(() => {
+        try {
+          const storedGoal = localStorage.getItem('goal');
+          const storedDeadline = localStorage.getItem('deadline');
+          const storedMinRate = localStorage.getItem('minHourlyRate');
+          const storedJobs = localStorage.getItem('jobs');
+
+          if (storedGoal) setGoal(storedGoal);
+          if (storedDeadline) setDeadline(storedDeadline);
+          if (storedMinRate) setMinHourlyRate(parseFloat(storedMinRate));
+          if (storedJobs) setJobs(JSON.parse(storedJobs));
+          setIsDataLoaded(true);
+
+          // Se l'utente ha già impostato l'obiettivo, salta la pagina di benvenuto
+          if (storedGoal && storedDeadline) {
+            setPage('dashboard');
+          } else {
+            setPage('welcome');
+          }
+        } catch (error) {
+          console.error("Errore nel caricamento dei dati da localStorage:", error);
+          setIsDataLoaded(true); // Continua anche in caso di errore
+        }
+      }, []);
+
+      // Salva i dati in localStorage ogni volta che cambiano
+      useEffect(() => {
+        if (isDataLoaded) {
+          try {
+            localStorage.setItem('goal', goal);
+            localStorage.setItem('deadline', deadline);
+            localStorage.setItem('minHourlyRate', minHourlyRate);
+            localStorage.setItem('jobs', JSON.stringify(jobs));
+          } catch (error) {
+            console.error("Errore nel salvataggio dei dati su localStorage:", error);
+          }
+        }
+      }, [goal, deadline, minHourlyRate, jobs, isDataLoaded]);
+
+      // Gestisce il tooltip personalizzato
+      const handleShowTooltip = (message) => {
+        setTooltipMessage(message);
+        setShowTooltip(true);
+        setTimeout(() => setShowTooltip(false), 3000);
+      };
+
+      const calculateJobMetrics = (job) => {
+        const netGain = parseFloat(job.budget || 0) - parseFloat(job.costs || 0);
+        const totalHours = parseFloat(job.workHours || 0) + parseFloat(job.travelHours || 0) + parseFloat(job.postHours || 0);
+        const hourlyRate = totalHours > 0 ? netGain / totalHours : 0;
+        return { netGain, totalHours, hourlyRate };
+      };
+
+      const handleCalculate = () => {
+        const { netGain, hourlyRate } = calculateJobMetrics(newJob);
+
+        // Euristiche per il verdetto:
+        // Accetta se il guadagno orario è superiore alla soglia minima impostata dall'utente
+        const verdict = hourlyRate >= minHourlyRate ? 'Accetta' : 'Rifiuta';
+        const explanation = hourlyRate >= minHourlyRate ? 'Il tuo guadagno orario supera la tua soglia minima.' : 'Il tuo guadagno orario è inferiore alla tua soglia minima consigliata.';
+
+        setResult({ ...newJob, verdict, netGain, hourlyRate, explanation });
+        navigateTo('result');
+      };
+
+      const handleSaveJob = (accept) => {
+        const updatedJob = {
+          ...result,
+          id: Date.now(),
+          accepted: accept
+        };
+        setJobs([...jobs, updatedJob]);
+        setNewJob({ name: '', budget: '', workHours: '', travelHours: '', postHours: '', costs: '' });
+        setResult(null);
+        navigateTo('dashboard');
+        handleShowTooltip(`Lavoro "${updatedJob.name}" salvato.`);
+      };
+
+      const handleSaveSettings = () => {
+        handleShowTooltip("Impostazioni salvate!");
+        navigateTo('dashboard');
+      };
+
+      const totalEarnings = useMemo(() => {
+        return jobs
+          .filter(job => job.accepted)
+          .reduce((sum, job) => sum + job.netGain, 0);
+      }, [jobs]);
+
+      const progressPercentage = useMemo(() => {
+        const currentGoal = parseFloat(goal);
+        if (currentGoal > 0) {
+          return Math.min((totalEarnings / currentGoal) * 100, 100);
+        }
+        return 0;
+      }, [totalEarnings, goal]);
+
+      const acceptedJobs = jobs.filter(job => job.accepted);
+      const rejectedJobs = jobs.filter(job => !job.accepted);
+
+      const avgHourlyRateAccepted = useMemo(() => {
+        if (acceptedJobs.length === 0) return 0;
+        const totalRate = acceptedJobs.reduce((sum, job) => sum + job.hourlyRate, 0);
+        return totalRate / acceptedJobs.length;
+      }, [acceptedJobs]);
+
+      const avgHourlyRateRejected = useMemo(() => {
+        if (rejectedJobs.length === 0) return 0;
+        const totalRate = rejectedJobs.reduce((sum, job) => sum + job.hourlyRate, 0);
+        return totalRate / rejectedJobs.length;
+      }, [rejectedJobs]);
+
+      const totalCosts = useMemo(() => {
+        return jobs.reduce((sum, job) => sum + parseFloat(job.costs || 0), 0);
+      }, [jobs]);
+
+      const renderWelcomePage = () => (
+        <div className="flex flex-col items-center justify-center h-full p-8 bg-gray-900 text-white">
+          <h1 className="text-4xl font-bold text-teal-400 mb-4">VideoPro Valuator</h1>
+          <p className="text-center text-lg max-w-sm mb-8">
+            La tua guida per valutare i lavori da freelance. Inserisci i tuoi dati e prendi decisioni più informate.
+          </p>
+          <button
+            onClick={() => navigateTo('onboarding')}
+            className="bg-teal-500 hover:bg-teal-600 text-white font-bold py-4 px-8 rounded-full shadow-lg transition duration-300 transform hover:scale-105"
+          >
+            Inizia
+          </button>
+        </div>
+      );
+
+      const renderOnboardingPage = () => (
+        <div className="flex flex-col h-full p-6 bg-gray-900 text-white">
+          <div className="flex-1">
+            <h2 className="text-2xl font-bold text-center text-teal-400 mb-6">Imposta il tuo Obiettivo</h2>
+            <div className="mb-4">
+              <label className="block text-sm font-medium mb-1">Obiettivo Finanziario (€)</label>
+              <input
+                type="number"
+                value={goal}
+                onChange={(e) => setGoal(e.target.value)}
+                className="w-full p-3 rounded-lg bg-gray-800 text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                placeholder="Es. 50000"
+              />
+            </div>
+            <div className="mb-4">
+              <label className="block text-sm font-medium mb-1">Data di Scadenza</label>
+              <input
+                type="date"
+                value={deadline}
+                onChange={(e) => setDeadline(e.target.value)}
+                className="w-full p-3 rounded-lg bg-gray-800 text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              />
+            </div>
+            <div className="mb-4">
+              <label className="block text-sm font-medium mb-1">Guadagno Orario Minimo (€/ora)</label>
+              <input
+                type="number"
+                value={minHourlyRate}
+                onChange={(e) => setMinHourlyRate(e.target.value)}
+                className="w-full p-3 rounded-lg bg-gray-800 text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                placeholder="Es. 25"
+              />
+            </div>
+          </div>
+          <button
+            onClick={() => navigateTo('dashboard')}
+            disabled={!goal || !deadline}
+            className={`w-full py-4 rounded-full font-bold transition duration-300 ${!goal || !deadline ? 'bg-gray-700 text-gray-500' : 'bg-teal-500 hover:bg-teal-600 text-white'}`}
+          >
+            Salva e Continua
+          </button>
+        </div>
+      );
+
+      const renderDashboardPage = () => (
+        <div className="flex flex-col h-full bg-gray-900 text-white">
+          <div className="p-6">
+            <h2 className="text-3xl font-bold text-center text-teal-400 mb-4">Dashboard</h2>
+
+            {/* Barra di Progresso */}
+            <div className="bg-gray-800 p-4 rounded-xl shadow-lg mb-6">
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-sm font-medium">Progresso Obiettivo</span>
+                <span className="text-sm font-bold text-teal-400">{progressPercentage.toFixed(1)}%</span>
+              </div>
+              <div className="w-full bg-gray-700 rounded-full h-3">
+                <div
+                  className="bg-teal-500 h-3 rounded-full transition-all duration-500 ease-in-out"
+                  style={{ width: `${progressPercentage}%` }}
+                ></div>
+              </div>
+              <p className="text-xs text-gray-400 mt-2">
+                {`Raggiunti ${totalEarnings.toFixed(2)}€ su ${parseFloat(goal).toFixed(2)}€`}
+              </p>
+            </div>
+
+            {/* Lista Lavori */}
+            <h3 className="text-lg font-bold mb-3 text-gray-300">Lavori Valutati</h3>
+            <div className="flex-1 overflow-y-auto mb-6 max-h-96 custom-scrollbar">
+              {jobs.length === 0 ? (
+                <p className="text-center text-gray-500 py-8">Ancora nessun lavoro. Aggiungine uno!</p>
+              ) : (
+                <ul className="space-y-3">
+                  {[...jobs].reverse().map(job => (
+                    <li
+                      key={job.id}
+                      className="bg-gray-800 p-4 rounded-xl shadow flex justify-between items-center transition duration-200 hover:bg-gray-700"
+                    >
+                      <div className="flex items-center">
+                        <div className={`p-1 rounded-full ${job.accepted ? 'bg-green-500' : 'bg-red-500'}`}>
+                          {job.accepted ?
+                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-check-circle"><path d="M22 11.08V12a10 10 0 1 1-5.93-8.95"/><path d="m11 12 2 2 4-4"/></svg>
+                          :
+                            <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-x-circle"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/></svg>
+                          }
+                        </div>
+                        <span className="ml-3 font-medium truncate">{job.name}</span>
+                      </div>
+                      <span className={`font-bold ${job.accepted ? 'text-green-400' : 'text-red-400'}`}>
+                        +{job.netGain.toFixed(2)}€
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+          
+          {/* Pulsanti di navigazione */}
+          <div className="p-6 bg-gray-950 border-t border-gray-800">
+            <div className="flex justify-around items-center">
+              <button
+                onClick={() => navigateTo('dashboard')}
+                className="flex flex-col items-center text-teal-400"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-layout-dashboard"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>
+                <span className="text-xs mt-1">Dashboard</span>
+              </button>
+              <button
+                onClick={() => navigateTo('evaluation')}
+                className="w-16 h-16 bg-teal-500 hover:bg-teal-600 rounded-full flex items-center justify-center text-white shadow-lg transform -translate-y-4 transition duration-300 hover:scale-110"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-plus"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+              </button>
+              <button
+                onClick={() => navigateTo('analytics')}
+                className="flex flex-col items-center text-gray-400 hover:text-teal-400"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-bar-chart-2"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>
+                <span className="text-xs mt-1">Statistiche</span>
+              </button>
+              <button
+                onClick={() => navigateTo('settings')}
+                className="flex flex-col items-center text-gray-400 hover:text-teal-400"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-settings"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.23.38a2 2 0 0 0 .73 2.73l.15.08a2 2 0 0 1 1 1.73v.56a2 2 0 0 1-1 1.73l-.15.08a2 2 0 0 0-.73 2.73l.23.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.23-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.73v-.56a2 2 0 0 1 1-1.73l.15-.08a2 2 0 0 0 .73-2.73l-.23-.39a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2-1.73V2Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <span className="text-xs mt-1">Impostazioni</span>
+              </button>
+            </div>
+          </div>
+
+          {showTooltip && (
+            <div className="fixed bottom-24 left-1/2 -translate-x-1/2 bg-gray-800 text-white text-sm px-4 py-2 rounded-lg shadow-xl z-50 transition-opacity duration-300 animate-fade-in">
+              {tooltipMessage}
+            </div>
+          )}
+        </div>
+      );
+
+      const renderEvaluationPage = () => (
+        <div className="relative flex flex-col h-full p-6 bg-gray-900 text-white">
+          <div className="absolute top-6 left-6">
+            <button 
+              onClick={handleBack}
+              className="p-2 rounded-full bg-gray-800 hover:bg-gray-700 transition-colors duration-200"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+          </div>
+          <h2 className="text-2xl font-bold text-center text-teal-400 mb-6">Nuova Valutazione</h2>
+          <div className="flex-1 space-y-4 overflow-y-auto custom-scrollbar">
+            {[
+              { label: "Nome del Lavoro", name: "name", type: "text", icon: <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18.67 17.67L15 21l-5-5L8 15"/><path d="M12 21h-7a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v7.5"/><path d="M22 17a5 5 0 1 1-10 0 5 5 0 0 1 10 0Z"/><path d="M17 19.5V17"/><path d="M17 17V14.5"/><path d="M10 5v4"/><path d="M2 9h20"/></svg> },
+              { label: "Budget Totale (€)", name: "budget", type: "number", icon: <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20L12 4M6 10H18M6 14H18"/></svg> },
+              { label: "Ore di Lavoro Stimate", name: "workHours", type: "number", icon: <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg> },
+              { label: "Ore di Viaggio e Attesa", name: "travelHours", type: "number", optional: true, icon: <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9L14 6L4 6c-1.1 0-2 .9-2 2v9c0 1.1.9 2 2 2h1a3 3 0 1 0 3-3h6a3 3 0 1 0 3 3h1z"/><path d="M14 6v-3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/><path d="M9 17v-3.5L14 6"/></svg> },
+              { label: "Ore di Post-produzione", name: "postHours", type: "number", optional: true, icon: <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21a9 9 0 0 0 9-9V3h-3l-2.73-2.73a.5.5 0 0 0-.7.7L16 3H8l-1.57-1.57a.5.5 0 0 0-.7.7L8 3H5a2 2 0 0 0-2 2v12a9 9 0 0 0 9 9Z"/><path d="M18 13.5v-1"/><path d="M16 15v-3.5"/><path d="M14 17v-4.5"/><path d="M12 19v-6.5"/></svg> },
+              { label: "Costi Previsti (€)", name: "costs", type: "number", icon: <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12.58 2.5a5.5 5.5 0 0 1 5.41 5.41V12.5a.5.5 0 0 0 1 0V8.5A7.5 7.5 0 0 0 5.42 2.5a.5.5 0 0 0-1 0A7.5 7.5 0 0 0 11.58 10.5V14a.5.5 0 0 0-1 0V10.5a.5.5 0 0 0-1 0v4a.5.5 0 0 0-1 0v-4a.5.5 0 0 0-1 0v4a.5.5 0 0 0-1 0v-4a.5.5 0 0 0-1 0v4a.5.5 0 0 0-1 0V8.5A5.5 5.5 0 0 1 12.58 2.5z"/></svg> }
+            ].map(field => (
+              <div key={field.name} className="relative">
+                <label className="block text-sm font-medium mb-1 flex items-center">
+                  {field.icon}
+                  <span className="ml-2">{field.label}</span>
+                  {field.optional && <span className="text-gray-500 text-xs ml-2">(Opzionale)</span>}
+                </label>
+                <input
+                  type={field.type}
+                  value={newJob[field.name]}
+                  onChange={(e) => setNewJob({ ...newJob, [field.name]: e.target.value })}
+                  className="w-full p-3 rounded-lg bg-gray-800 text-white focus:outline-none focus:ring-2 focus:ring-teal-500 appearance-none"
+                  placeholder={`Inserisci ${field.label.toLowerCase()}`}
+                />
+              </div>
+            ))}
+          </div>
+          <div className="p-4 bg-gray-900">
+            <button
+              onClick={handleCalculate}
+              disabled={!newJob.name || !newJob.budget || !newJob.workHours}
+              className={`w-full py-4 rounded-full font-bold transition duration-300 ${(!newJob.name || !newJob.budget || !newJob.workHours) ? 'bg-gray-700 text-gray-500' : 'bg-teal-500 hover:bg-teal-600 text-white'}`}
+            >
+              Calcola
+            </button>
+          </div>
+        </div>
+      );
+
+      const renderResultPage = () => (
+        <div className="relative flex flex-col h-full p-6 bg-gray-900 text-white">
+          <div className="absolute top-6 left-6">
+            <button 
+              onClick={handleBack}
+              className="p-2 rounded-full bg-gray-800 hover:bg-gray-700 transition-colors duration-200"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+          </div>
+          <h2 className="text-2xl font-bold text-center mb-6">Risultato Valutazione</h2>
+
+          {/* Sezione del verdetto: il colore e l'icona cambiano in base al risultato */}
+          <div className={`p-6 rounded-2xl mb-6 shadow-xl text-center ${result.accepted ? 'bg-green-500/10 border border-green-500 text-green-400' : 'bg-red-500/10 border border-red-500 text-red-400'}`}>
+            <div className="flex items-center justify-center mb-2">
+              {result.accepted ? 
+                <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-thumbs-up"><path d="M7 10v12L2 17l5-5h8l3-7c.9-2-1.2-4-3-4H7.5A2.5 2.5 0 0 0 5 4.5v3.5L2 12l5 5h3l3.5-3.5a.5.5 0 0 1 .5-.5z"/></svg>
+              : 
+                <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-thumbs-down"><path d="M17 14V2H22l-5 5H4.5A2.5 2.5 0 0 0 2 4.5v3.5L2 12l5 5h3l3.5 3.5a.5.5 0 0 1 .5.5z"/></svg>
+              }
+            </div>
+            <span className="text-3xl font-extrabold">{result.verdict}</span>
+            <p className="text-sm mt-2">{result.explanation}</p>
+          </div>
+
+          {/* Riepilogo Dettagliato */}
+          <div className="flex-1 space-y-4 overflow-y-auto custom-scrollbar">
+            <div className="p-4 bg-gray-800 rounded-xl shadow-lg">
+              <div className="flex justify-between items-center mb-2">
+                <span className="text-sm text-gray-400">Guadagno Netto Totale</span>
+                <span className="text-xl font-bold text-white">
+                  {result.netGain.toFixed(2)}€
+                </span>
+              </div>
+              <div className="flex justify-between items-center mb-2">
+                <span className="text-sm text-gray-400">Guadagno Orario</span>
+                <span className="text-xl font-bold text-white">
+                  {result.hourlyRate.toFixed(2)}€/ora
+                </span>
+              </div>
+              <div className="flex justify-between items-center mb-2">
+                <span className="text-sm text-gray-400">Soglia Oraria Minima</span>
+                <span className="text-xl font-bold text-white">
+                  {parseFloat(minHourlyRate).toFixed(2)}€/ora
+                </span>
+              </div>
+            </div>
+
+            <div className="p-4 bg-gray-800 rounded-xl shadow-lg">
+              <h4 className="text-lg font-bold mb-3 text-gray-300">Riepilogo Dati</h4>
+              <ul className="space-y-2">
+                <li className="flex justify-between items-center">
+                  <span className="text-sm text-gray-400">Budget Totale</span>
+                  <span className="font-medium">{parseFloat(result.budget).toFixed(2)}€</span>
+                </li>
+                <li className="flex justify-between items-center">
+                  <span className="text-sm text-gray-400">Costi Previsti</span>
+                  <span className="font-medium">{parseFloat(result.costs || 0).toFixed(2)}€</span>
+                </li>
+                <li className="flex justify-between items-center">
+                  <span className="text-sm text-gray-400">Ore di Lavoro</span>
+                  <span className="font-medium">{parseFloat(result.workHours).toFixed(1)}h</span>
+                </li>
+                <li className="flex justify-between items-center">
+                  <span className="text-sm text-gray-400">Ore di Viaggio/Attesa</span>
+                  <span className="font-medium">{parseFloat(result.travelHours || 0).toFixed(1)}h</span>
+                </li>
+                <li className="flex justify-between items-center">
+                  <span className="text-sm text-gray-400">Ore di Post-produzione</span>
+                  <span className="font-medium">{parseFloat(result.postHours || 0).toFixed(1)}h</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          {/* Pulsanti per salvare il risultato */}
+          <div className="p-4 bg-gray-900 flex justify-between space-x-4">
+            <button
+              onClick={() => handleSaveJob(false)}
+              className="flex-1 py-4 rounded-full font-bold bg-gray-700 text-white transition duration-300 hover:bg-gray-600"
+            >
+              Rifiuta e Salva
+            </button>
+            <button
+              onClick={() => handleSaveJob(true)}
+              className="flex-1 py-4 rounded-full font-bold bg-teal-500 text-white transition duration-300 hover:bg-teal-600"
+            >
+              Accetta e Salva
+            </button>
+          </div>
+        </div>
+      );
+
+      const renderAnalyticsPage = () => (
+        <div className="relative flex flex-col h-full p-6 bg-gray-900 text-white">
+           <div className="absolute top-6 left-6">
+            <button 
+              onClick={handleBack}
+              className="p-2 rounded-full bg-gray-800 hover:bg-gray-700 transition-colors duration-200"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+          </div>
+          <h2 className="text-2xl font-bold text-center text-teal-400 mb-6">Statistiche</h2>
+
+          <div className="space-y-6 flex-1 overflow-y-auto custom-scrollbar">
+            {/* Statistiche Chiave */}
+            <div className="grid grid-cols-2 gap-4">
+              <div className="bg-gray-800 p-4 rounded-xl shadow-lg flex flex-col items-center">
+                <span className="text-sm text-gray-400">Tasso Orario Medio (Accettati)</span>
+                <span className="text-2xl font-bold text-green-400 mt-2">
+                  {avgHourlyRateAccepted.toFixed(2)}€
+                </span>
+              </div>
+              <div className="bg-gray-800 p-4 rounded-xl shadow-lg flex flex-col items-center">
+                <span className="text-sm text-gray-400">Costi Totali Sostenuti</span>
+                <span className="text-2xl font-bold text-orange-400 mt-2">
+                  {totalCosts.toFixed(2)}€
+                </span>
+              </div>
+            </div>
+
+            {/* Grafico */}
+            <div className="bg-gray-800 p-4 rounded-xl shadow-lg">
+              <h3 className="text-lg font-bold mb-4">Confronto Guadagno Orario</h3>
+              <div className="w-full h-48 flex items-end" style={{ gap: '1rem' }}>
+                <div
+                  className="flex-1 rounded-t-lg bg-teal-500 transition-all duration-500"
+                  style={{ height: `${(avgHourlyRateAccepted / (Math.max(avgHourlyRateAccepted, avgHourlyRateRejected) + 10)) * 100}%` }}
+                ></div>
+                <div
+                  className="flex-1 rounded-t-lg bg-red-500 transition-all duration-500"
+                  style={{ height: `${(avgHourlyRateRejected / (Math.max(avgHourlyRateAccepted, avgHourlyRateRejected) + 10)) * 100}%` }}
+                ></div>
+              </div>
+              <div className="flex justify-around mt-2 text-sm font-bold">
+                <span className="text-teal-400">Accettati</span>
+                <span className="text-red-400">Rifiutati</span>
+              </div>
+            </div>
+          </div>
+          
+          {/* Pulsanti di navigazione */}
+          <div className="p-6 bg-gray-950 border-t border-gray-800">
+            <div className="flex justify-around items-center">
+              <button
+                onClick={() => navigateTo('dashboard')}
+                className="flex flex-col items-center text-gray-400 hover:text-teal-400"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-layout-dashboard"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>
+                <span className="text-xs mt-1">Dashboard</span>
+              </button>
+              <button
+                onClick={() => navigateTo('evaluation')}
+                className="w-16 h-16 bg-teal-500 hover:bg-teal-600 rounded-full flex items-center justify-center text-white shadow-lg transform -translate-y-4 transition duration-300 hover:scale-110"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-plus"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+              </button>
+              <button
+                onClick={() => navigateTo('analytics')}
+                className="flex flex-col items-center text-teal-400"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-bar-chart-2"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>
+                <span className="text-xs mt-1">Statistiche</span>
+              </button>
+              <button
+                onClick={() => navigateTo('settings')}
+                className="flex flex-col items-center text-gray-400 hover:text-teal-400"
+              >
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-settings"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.23.38a2 2 0 0 0 .73 2.73l.15.08a2 2 0 0 1 1 1.73v.56a2 2 0 0 1-1 1.73l-.15.08a2 2 0 0 0-.73 2.73l.23.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.23-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.73v-.56a2 2 0 0 1 1-1.73l.15-.08a2 2 0 0 0 .73-2.73l-.23-.39a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2-1.73V2Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <span className="text-xs mt-1">Impostazioni</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+
+      const renderSettingsPage = () => (
+        <div className="relative flex flex-col h-full p-6 bg-gray-900 text-white">
+          <div className="absolute top-6 left-6">
+            <button 
+              onClick={handleBack}
+              className="p-2 rounded-full bg-gray-800 hover:bg-gray-700 transition-colors duration-200"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+            </button>
+          </div>
+          <h2 className="text-2xl font-bold text-center text-teal-400 mb-6">Impostazioni</h2>
+          <div className="flex-1">
+            <div className="mb-4">
+              <label className="block text-sm font-medium mb-1">Obiettivo Finanziario (€)</label>
+              <input
+                type="number"
+                value={goal}
+                onChange={(e) => setGoal(e.target.value)}
+                className="w-full p-3 rounded-lg bg-gray-800 text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                placeholder="Es. 50000"
+              />
+            </div>
+            <div className="mb-4">
+              <label className="block text-sm font-medium mb-1">Data di Scadenza</label>
+              <input
+                type="date"
+                value={deadline}
+                onChange={(e) => setDeadline(e.target.value)}
+                className="w-full p-3 rounded-lg bg-gray-800 text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+              />
+            </div>
+            <div className="mb-4">
+              <label className="block text-sm font-medium mb-1">Guadagno Orario Minimo (€/ora)</label>
+              <input
+                type="number"
+                value={minHourlyRate}
+                onChange={(e) => setMinHourlyRate(e.target.value)}
+                className="w-full p-3 rounded-lg bg-gray-800 text-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                placeholder="Es. 25"
+              />
+            </div>
+          </div>
+          <button
+            onClick={handleSaveSettings}
+            disabled={!goal || !deadline}
+            className={`w-full py-4 rounded-full font-bold transition duration-300 ${!goal || !deadline ? 'bg-gray-700 text-gray-500' : 'bg-teal-500 hover:bg-teal-600 text-white'}`}
+          >
+            Salva Modifiche
+          </button>
+        </div>
+      );
+
+      const renderCurrentPage = () => {
+        switch (page) {
+          case 'welcome':
+            return renderWelcomePage();
+          case 'onboarding':
+            return renderOnboardingPage();
+          case 'dashboard':
+            return renderDashboardPage();
+          case 'evaluation':
+            return renderEvaluationPage();
+          case 'result':
+            return renderResultPage();
+          case 'analytics':
+            return renderAnalyticsPage();
+          case 'settings':
+            return renderSettingsPage();
+          default:
+            return renderWelcomePage();
+        }
+      };
+
+      return (
+        <div className="w-full max-w-sm h-[800px] bg-gray-900 rounded-3xl shadow-2xl overflow-hidden border border-gray-800">
+          {renderCurrentPage()}
+          {showTooltip && (
+            <div className="fixed bottom-24 left-1/2 -translate-x-1/2 bg-gray-800 text-white text-sm px-4 py-2 rounded-lg shadow-xl z-50 transition-opacity duration-300 animate-fade-in">
+              {tooltipMessage}
+            </div>
+          )}
+        </div>
+      );
+    };
+
+    window.onload = function() {
+      const root = createRoot(document.getElementById('root'));
+      root.render(<App />);
+    };
+  </script>
+</body>
+</html>
